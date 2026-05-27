@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="screen_background">#F0ECE2</color>
+    <color name="surface_card">#FFFDF8</color>
+    <color name="list_item_background">#FAF6EA</color>
+    <color name="card_stroke">#D2C8A6</color>
+    <color name="text_primary">#2E2A1E</color>
+    <color name="text_secondary">#5D5746</color>
+    <color name="brand_primary">#3A6B5B</color>
+    <color name="brand_on_primary">#FFFFFFFF</color>
+    <color name="brand_secondary">#D8B772</color>
+    <color name="brand_on_secondary">#2E2A1E</color>
+    <color name="launcher_background">#3A6B5B</color>
+</resources>

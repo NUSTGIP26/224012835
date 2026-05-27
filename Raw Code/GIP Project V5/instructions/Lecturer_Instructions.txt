@@ -1,0 +1,248 @@
+GIP PROJECT V5
+Lecturer Instructions
+=====================
+
+This file explains how to run the Android application and the local website/dashboard for
+Pothole Mapper V5.
+
+Project purpose
+---------------
+The project consists of:
+
+1. An Android app
+   - used to capture pothole photos
+   - capture GPS coordinates
+   - run Python GIS analysis on the phone
+   - save reports locally
+   - sync reports to the laptop website over the same Wi-Fi network
+
+2. A local FastAPI website/dashboard
+   - runs on the laptop
+   - receives synced pothole reports
+   - displays potholes on a map and in a ranked list
+   - supports deleting potholes from the dashboard
+
+
+PROJECT LOCATION
+----------------
+Main project folder:
+
+C:\Users\user\Documents\Adrian NUST\NUST 3RD YEAR\GIP\GIP Project\GIP Project\GIP Project V5
+
+
+IMPORTANT FOLDERS
+-----------------
+1. Android Studio project:
+   android-studio-app
+
+2. Website/backend project:
+   pothole_web
+
+3. Python code copies for easy inspection:
+   python code
+
+
+PART A - OPENING THE ANDROID APP IN ANDROID STUDIO
+--------------------------------------------------
+1. Open Android Studio.
+2. Choose "Open".
+3. Open this folder:
+
+   C:\Users\user\Documents\Adrian NUST\NUST 3RD YEAR\GIP\GIP Project\GIP Project\GIP Project V5\android-studio-app
+
+4. Allow Gradle to sync.
+5. Connect an Android phone or start an emulator.
+6. Run the app from Android Studio.
+7. Grant permissions when requested:
+   - Camera
+   - Location
+
+The app allows:
+- pothole photo capture
+- GPS capture
+- local storage
+- local Python GIS analysis
+- website sync to laptop server
+
+
+PART B - STARTING THE LOCAL WEBSITE ON THE LAPTOP
+-------------------------------------------------
+Open Windows PowerShell and run these commands:
+
+1. Change into the V5 project folder:
+
+   cd "C:\Users\user\Documents\Adrian NUST\NUST 3RD YEAR\GIP\GIP Project\GIP Project\GIP Project V5"
+
+2. Activate the virtual environment:
+
+   .venv\Scripts\Activate.ps1
+
+3. Install requirements if needed:
+
+   python -m pip install -r requirements.txt
+
+
+PART C - LAPTOP-ONLY LOCALHOST TEST
+-----------------------------------
+To test the website only on the laptop:
+
+1. Start the localhost server:
+
+   .\start-localhost.ps1
+
+2. Open this in the laptop browser:
+
+   http://127.0.0.1:8000
+
+3. Health check:
+
+   http://127.0.0.1:8000/api/health
+
+Expected health response:
+
+   {"status":"ok"}
+
+This mode is for laptop-only website testing.
+It does NOT allow the phone to sync, because on the phone 127.0.0.1 means the phone itself.
+
+
+PART D - PHONE-TO-LAPTOP LAN SYNC
+---------------------------------
+To allow the Android phone to sync to the laptop website:
+
+1. Make sure the phone and laptop are connected to the same Wi-Fi network.
+
+2. Run:
+
+   .\show-local-server-url.ps1
+
+3. The script prints:
+   - Laptop browser URL
+   - Same-network phone URL
+
+Example:
+
+   Laptop browser URL: http://127.0.0.1:8000
+   Same-network phone URL: http://192.168.178.26:8000/
+
+4. Use the SAME-NETWORK PHONE URL for the Android app.
+5. Start the LAN server:
+
+   .\start-local-server.ps1
+
+6. Keep that PowerShell window open while testing.
+
+
+PART E - WINDOWS FIREWALL FIX
+-----------------------------
+If the phone cannot open the laptop website, Windows Firewall may be blocking port 8000.
+
+Open Administrator PowerShell and run:
+
+New-NetFirewallRule -DisplayName "Pothole Local Server 8000" -Direction Inbound -Protocol TCP -LocalPort 8000 -Action Allow -Profile Private
+
+Also make sure the Wi-Fi profile is set to Private, not Public.
+
+
+PART F - TESTING WEBSITE ACCESS FROM THE PHONE
+----------------------------------------------
+Before syncing from the app, test the phone browser first.
+
+On the phone browser, open:
+
+1. Main page:
+   http://192.168.178.26:8000/
+
+2. Health page:
+   http://192.168.178.26:8000/api/health
+
+If these open successfully, the Android app should be able to sync.
+
+
+PART G - SETTING THE SYNC URL IN THE ANDROID APP
+------------------------------------------------
+1. Open the app on the phone.
+2. In the Website Sync / server URL field, enter the same-network phone URL.
+
+Example:
+
+   http://192.168.178.26:8000/
+
+3. Tap "Save URL".
+4. Capture a pothole or use an existing pending report.
+5. Tap "Sync pending reports".
+
+After successful sync, the pothole should appear on the website.
+
+
+PART H - USING THE WEBSITE DASHBOARD
+------------------------------------
+Open the website in the laptop browser:
+
+http://127.0.0.1:8000
+
+The website shows:
+- potholes on a map
+- ranked pothole list
+- dashboard summary statistics
+- top-risk roads
+- filters
+- pothole images and details
+
+The dashboard also supports deleting potholes.
+
+
+PART I - DELETE FEATURE
+-----------------------
+1. On the website, find a pothole card in the ranked pothole list.
+2. Click the "Delete" button.
+3. Confirm deletion.
+4. Refresh the page if needed.
+
+The pothole should disappear from:
+- the list
+- the map
+- the stored website dataset
+
+
+PART J - HOW THE PYTHON COMPONENT IS USED
+-----------------------------------------
+Python is the main analytical component of this project.
+
+Python is used for:
+- nearest road matching
+- reading the Namibia shapefile
+- extracting road type from the highway field
+- duplicate detection
+- hotspot clustering
+- severity scoring
+- priority ranking
+- confidence and validation checks
+- dashboard statistics
+- export generation
+
+The copied Python source code for inspection is in:
+
+python code
+
+
+PART K - QUICK DEMONSTRATION CHECKLIST
+--------------------------------------
+1. Start the local server.
+2. Open the website on the laptop.
+3. Open /api/health.
+4. Open the Android app.
+5. Capture a pothole photo.
+6. Confirm GPS/location is available.
+7. Sync the pothole to the laptop website.
+8. Confirm it appears on the dashboard.
+9. Delete it from the website.
+10. Confirm it is removed after refresh.
+
+
+PART L - IMPORTANT NOTES
+------------------------
+1. For phone sync, the laptop and phone must be on the same Wi-Fi network.
+2. The PowerShell server window must remain open.
+3. The Android app and website are designed for local demonstration in this version.
+4. The local website is not a public internet server in this final project version.

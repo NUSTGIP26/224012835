@@ -1,0 +1,853 @@
+============================================================
+ORIGINAL FILE: android-studio-app/app/src/main/python/analysis_engine.py
+============================================================
+
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta
+
+from road_network import is_major_road, normalized_road_type, road_weight
+from spatial_utils import haversine_m
+
+DUPLICATE_THRESHOLD_M = 20
+HOTSPOT_THRESHOLD_M = 80
+HOTSPOT_MIN_CLUSTER = 2
+TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
+
+
+def analyze_reports(reports):
+    normalized = [dict(report) for report in reports]
+    if not normalized:
+        return []
+
+    duplicate_counts = _duplicate_counts(normalized)
+    hotspot_components = _hotspot_components(normalized)
+
+    for index, report in enumerate(normalized):
+        report["duplicate_count"] = duplicate_counts.get(index, 0)
+        report["possible_duplicate"] = report["duplicate_count"] > 0
+        hotspot = hotspot_components.get(index)
+        report["hotspot_id"] = hotspot["hotspot_id"] if hotspot else None
+        report["hotspot_count"] = hotspot["size"] if hotspot else 0
+        report["age_days"] = _age_days(report)
+
+        quality_score, quality_label, validation_flags = assess_quality(report)
+        report["confidence_score"] = quality_score
+        report["data_quality_label"] = quality_label
+        report["validation_flags"] = validation_flags
+
+        severity_score, severity_label, decision_reasons = severity_and_reasons(report)
+        report["severity_score"] = severity_score
+        report["severity_label"] = severity_label
+
+        priority_label, priority_rank, priority_reasons = priority_from_rules(report, severity_score)
+        report["priority_label"] = priority_label
+        report["priority_rank"] = priority_rank
+        report["decision_reasons"] = decision_reasons + priority_reasons
+        report["smart_tags"] = smart_tags(report)
+        report["status"] = report.get("status") or "reported"
+
+    normalized.sort(
+        key=lambda report: (
+            -report["priority_rank"],
+            -report["severity_score"],
+            -report.get("created_at_epoch", 0),
+        )
+    )
+    return normalized
+
+
+def build_dashboard(reports):
+    if not reports:
+        return {
+            "total_reports": 0,
+            "duplicate_reports": 0,
+            "hotspot_reports": 0,
+            "critical_reports": 0,
+            "urgent_reports": 0,
+            "high_priority_reports": 0,
+            "unresolved_reports": 0,
+            "average_severity_score": 0,
+            "new_reports_last_7_days": 0,
+            "road_type_counts": [],
+            "top_risk_roads": [],
+            "daily_trend": [],
+        }
+
+    road_counter = Counter(report.get("road_type", "unknown") for report in reports)
+    grouped_roads = defaultdict(list)
+    for report in reports:
+        grouped_roads[(report.get("road_osm_id") or report.get("road_name"), report.get("road_type", "unknown"))].append(report)
+
+    top_risk_roads = []
+    for (road_key, road_type), grouped_reports in grouped_roads.items():
+        label = grouped_reports[0].get("road_name") or road_key
+        average_severity = int(round(sum(item["severity_score"] for item in grouped_reports) / len(grouped_reports)))
+        top_risk_roads.append(
+            {
+                "road_label": label,
+                "road_type": road_type,
+                "report_count": len(grouped_reports),
+                "average_severity": average_severity,
+            }
+        )
+    top_risk_roads.sort(key=lambda item: (-item["report_count"], -item["average_severity"], item["road_label"]))
+
+    today = datetime.now()
+    daily_trend = []
+    for offset in range(6, -1, -1):
+        day = (today - timedelta(days=offset)).date()
+        count = sum(1 for report in reports if _safe_datetime(report.get("captured_at")).date() == day)
+        daily_trend.append({"label": day.strftime("%d %b"), "count": count})
+
+    return {
+        "total_reports": len(reports),
+        "duplicate_reports": sum(1 for report in reports if report.get("possible_duplicate")),
+        "hotspot_reports": sum(1 for report in reports if report.get("hotspot_count", 0) >= HOTSPOT_MIN_CLUSTER),
+        "critical_reports": sum(1 for report in reports if report.get("priority_label") == "Critical"),
+        "urgent_reports": sum(1 for report in reports if report.get("priority_label") == "Urgent"),
+        "high_priority_reports": sum(1 for report in reports if report.get("priority_rank", 0) >= 3),
+        "unresolved_reports": sum(1 for report in reports if report.get("status", "reported") != "repaired"),
+        "average_severity_score": int(round(sum(report["severity_score"] for report in reports) / len(reports))),
+        "new_reports_last_7_days": sum(1 for report in reports if _age_days(report) <= 7),
+        "road_type_counts": [
+            {"road_type": road_type, "count": count}
+            for road_type, count in sorted(road_counter.items(), key=lambda item: (-item[1], item[0]))
+        ],
+        "top_risk_roads": top_risk_roads[:5],
+        "daily_trend": daily_trend,
+    }
+
+
+def assess_quality(report):
+    validation_flags = []
+    latitude = float(report.get("latitude", 0.0))
+    longitude = float(report.get("longitude", 0.0))
+    accuracy = float(report.get("accuracy_meters", 0.0))
+    road_distance = float(report.get("road_distance_meters", 9999.0))
+
+    if not (-90 <= latitude <= 90):
+        validation_flags.append("invalid_latitude")
+    if not (-180 <= longitude <= 180):
+        validation_flags.append("invalid_longitude")
+    if accuracy <= 0:
+        validation_flags.append("invalid_accuracy")
+    if not report.get("captured_at"):
+        validation_flags.append("missing_timestamp")
+    if not report.get("image_path"):
+        validation_flags.append("missing_image")
+
+    score = 45
+    if accuracy <= 10:
+        score += 25
+    elif accuracy <= 20:
+        score += 18
+    elif accuracy <= 40:
+        score += 8
+    else:
+        validation_flags.append("low_location_accuracy")
+
+    if road_distance <= 15:
+        score += 20
+    elif road_distance <= 35:
+        score += 12
+    elif road_distance <= 60:
+        score += 5
+    else:
+        validation_flags.append("weak_road_match")
+
+    if report.get("notes"):
+        score += 5
+    if report.get("near_intersection"):
+        score += 5
+    if validation_flags:
+        score -= len(validation_flags) * 5
+
+    score = max(15, min(100, int(round(score))))
+    if score >= 80:
+        label = "High"
+    elif score >= 60:
+        label = "Medium"
+    else:
+        label = "Low"
+    return score, label, validation_flags
+
+
+def severity_and_reasons(report):
+    reasons = []
+    raw_road_type = report.get("road_type", "unknown")
+    normalized_type = normalized_road_type(raw_road_type)
+    score = road_weight(raw_road_type)
+    reasons.append(f"Road type weighting from highway='{raw_road_type}' (normalized as '{normalized_type}')")
+
+    if report.get("hotspot_count", 0) >= 3:
+        score += 18
+        reasons.append("Hotspot cluster with 3 or more nearby potholes")
+    elif report.get("hotspot_count", 0) == 2:
+        score += 10
+        reasons.append("Hotspot cluster with 2 nearby potholes")
+
+    if report.get("duplicate_count", 0) >= 1:
+        score += 12
+        reasons.append("Repeated reporting near the same location")
+
+    age_days = report.get("age_days", 0)
+    if age_days >= 30:
+        score += 15
+        reasons.append("Open for at least 30 days")
+    elif age_days >= 14:
+        score += 8
+        reasons.append("Open for at least 14 days")
+    elif age_days >= 7:
+        score += 4
+        reasons.append("Open for at least 7 days")
+
+    if report.get("near_intersection"):
+        score += 6
+        reasons.append("Near an intersection")
+
+    if report.get("confidence_score", 0) >= 80:
+        score += 5
+        reasons.append("High confidence report quality")
+    elif report.get("confidence_score", 0) < 60:
+        score -= 4
+        reasons.append("Reduced for lower confidence report quality")
+
+    if report.get("notes"):
+        score += 2
+        reasons.append("Manual note supplied")
+
+    score = max(0, min(100, int(round(score))))
+    if score >= 80:
+        label = "Severe"
+    elif score >= 60:
+        label = "High"
+    elif score >= 40:
+        label = "Moderate"
+    else:
+        label = "Low"
+    return score, label, reasons
+
+
+def priority_from_rules(report, severity_score):
+    reasons = []
+    road_type = normalized_road_type(report.get("road_type", "unknown"))
+    hotspot_count = report.get("hotspot_count", 0)
+    duplicate_count = report.get("duplicate_count", 0)
+    age_days = report.get("age_days", 0)
+
+    if road_type in {"motorway", "trunk", "primary"} and hotspot_count >= 2:
+        reasons.append("Major road plus hotspot cluster triggers critical priority")
+        return "Critical", 5, reasons
+    if road_type in {"motorway", "trunk", "primary"} and duplicate_count >= 1:
+        reasons.append("Major road plus repeated reports triggers urgent priority")
+        return "Urgent", 4, reasons
+    if road_type == "secondary" and duplicate_count >= 1:
+        reasons.append("Secondary road plus repeated reports triggers high priority")
+        return "High", 3, reasons
+    if severity_score >= 85:
+        reasons.append("Severity score above 85")
+        return "Critical", 5, reasons
+    if severity_score >= 70 or (is_major_road(road_type) and age_days >= 21):
+        reasons.append("High severity or aged major-road report")
+        return "Urgent", 4, reasons
+    if severity_score >= 55 or age_days >= 14:
+        reasons.append("Moderate-high severity or unresolved aging")
+        return "High", 3, reasons
+    if severity_score >= 35:
+        reasons.append("Moderate severity")
+        return "Medium", 2, reasons
+    reasons.append("Lower severity and lower escalation conditions")
+    return "Low", 1, reasons
+
+
+def smart_tags(report):
+    tags = []
+    if is_major_road(report.get("road_type")):
+        tags.append("major_route")
+    if report.get("possible_duplicate"):
+        tags.append("possible_duplicate")
+    if report.get("hotspot_count", 0) >= HOTSPOT_MIN_CLUSTER:
+        tags.append("clustered_issue")
+    if report.get("near_intersection"):
+        tags.append("near_intersection")
+    if report.get("age_days", 0) >= 30:
+        tags.append("aging_issue")
+    if report.get("road_distance_meters", 0) > 50:
+        tags.append("weak_match")
+    return tags
+
+
+def _duplicate_counts(reports):
+    counts = Counter()
+    for index, report in enumerate(reports):
+        for other_index in range(index + 1, len(reports)):
+            other = reports[other_index]
+            distance = haversine_m(
+                report["latitude"],
+                report["longitude"],
+                other["latitude"],
+                other["longitude"],
+            )
+            if distance <= DUPLICATE_THRESHOLD_M:
+                counts[index] += 1
+                counts[other_index] += 1
+    return counts
+
+
+def _hotspot_components(reports):
+    adjacency = defaultdict(set)
+    for index, report in enumerate(reports):
+        for other_index in range(index + 1, len(reports)):
+            other = reports[other_index]
+            distance = haversine_m(
+                report["latitude"],
+                report["longitude"],
+                other["latitude"],
+                other["longitude"],
+            )
+            if distance <= HOTSPOT_THRESHOLD_M:
+                adjacency[index].add(other_index)
+                adjacency[other_index].add(index)
+
+    visited = set()
+    components = {}
+    cluster_number = 1
+    for index in range(len(reports)):
+        if index in visited:
+            continue
+        stack = [index]
+        component = []
+        while stack:
+            node = stack.pop()
+            if node in visited:
+                continue
+            visited.add(node)
+            component.append(node)
+            stack.extend(adjacency[node] - visited)
+        if len(component) >= HOTSPOT_MIN_CLUSTER:
+            cluster_id = f"cluster-{cluster_number}"
+            cluster_number += 1
+            for node in component:
+                components[node] = {"hotspot_id": cluster_id, "size": len(component)}
+    return components
+
+
+def _age_days(report):
+    captured_at = _safe_datetime(report.get("captured_at"))
+    return max(0, (datetime.now() - captured_at).days)
+
+
+def _safe_datetime(value):
+    if isinstance(value, datetime):
+        return value
+    try:
+        return datetime.strptime(value or "", TIME_FORMAT)
+    except ValueError:
+        return datetime.now()
+
+
+============================================================
+ORIGINAL FILE: android-studio-app/app/src/main/python/exports.py
+============================================================
+
+import csv
+import json
+import os
+from datetime import datetime
+
+
+def export_report_set(reports, export_dir):
+    os.makedirs(export_dir, exist_ok=True)
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    json_path = os.path.join(export_dir, f"potholes_{timestamp}.json")
+    csv_path = os.path.join(export_dir, f"potholes_{timestamp}.csv")
+    geojson_path = os.path.join(export_dir, f"potholes_{timestamp}.geojson")
+
+    with open(json_path, "w", encoding="utf-8") as json_file:
+        json.dump(reports, json_file, ensure_ascii=True, indent=2)
+
+    csv_headers = [
+        "id",
+        "captured_at",
+        "latitude",
+        "longitude",
+        "road_name",
+        "road_type",
+        "road_osm_id",
+        "road_distance_meters",
+        "severity_score",
+        "severity_label",
+        "priority_label",
+        "duplicate_count",
+        "hotspot_count",
+        "age_days",
+        "confidence_score",
+        "data_quality_label",
+        "notes",
+        "status",
+    ]
+    with open(csv_path, "w", encoding="utf-8", newline="") as csv_file:
+        writer = csv.DictWriter(csv_file, fieldnames=csv_headers)
+        writer.writeheader()
+        for report in reports:
+            writer.writerow({header: report.get(header, "") for header in csv_headers})
+
+    features = []
+    for report in reports:
+        properties = dict(report)
+        properties.pop("image_path", None)
+        features.append(
+            {
+                "type": "Feature",
+                "geometry": {
+                    "type": "Point",
+                    "coordinates": [report["longitude"], report["latitude"]],
+                },
+                "properties": properties,
+            }
+        )
+    with open(geojson_path, "w", encoding="utf-8") as geojson_file:
+        json.dump({"type": "FeatureCollection", "features": features}, geojson_file, ensure_ascii=True, indent=2)
+
+    return {
+        "csv_path": csv_path,
+        "json_path": json_path,
+        "geojson_path": geojson_path,
+        "record_count": len(reports),
+        "exported_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    }
+
+
+============================================================
+ORIGINAL FILE: android-studio-app/app/src/main/python/pothole_core.py
+============================================================
+
+import json
+import os
+import time
+
+from analysis_engine import analyze_reports, build_dashboard
+from exports import export_report_set
+from road_network import get_road_network
+from spatial_utils import format_coordinate
+
+
+def _ensure_store(path):
+    directory = os.path.dirname(path)
+    if directory:
+        os.makedirs(directory, exist_ok=True)
+    if not os.path.exists(path):
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump([], handle)
+
+
+def _read_reports(path):
+    _ensure_store(path)
+    with open(path, "r", encoding="utf-8") as handle:
+        data = json.load(handle)
+    if not isinstance(data, list):
+        raise ValueError("Report store is invalid.")
+    return data
+
+
+def _write_reports(path, reports):
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(reports, handle, ensure_ascii=True, indent=2)
+
+
+def _analysis_payload(path):
+    reports = analyze_reports(_read_reports(path))
+    _write_reports(path, reports)
+    return {
+        "reports": reports,
+        "dashboard": build_dashboard(reports),
+    }
+
+
+def load_analysis(path):
+    return json.dumps(_analysis_payload(path), ensure_ascii=True)
+
+
+def add_report(
+    path,
+    road_dir,
+    report_id,
+    latitude,
+    longitude,
+    accuracy_meters,
+    captured_at,
+    image_path,
+    notes,
+    device_install_id,
+):
+    latitude = float(latitude)
+    longitude = float(longitude)
+    accuracy_meters = float(accuracy_meters)
+    if not (-90 <= latitude <= 90):
+        raise ValueError("Latitude is out of range.")
+    if not (-180 <= longitude <= 180):
+        raise ValueError("Longitude is out of range.")
+    if accuracy_meters <= 0:
+        raise ValueError("Accuracy must be positive.")
+
+    road_match = get_road_network(road_dir).match(latitude, longitude)
+
+    reports = _read_reports(path)
+    report = {
+        "id": str(report_id),
+        "latitude": latitude,
+        "longitude": longitude,
+        "latitude_text": format_coordinate(latitude),
+        "longitude_text": format_coordinate(longitude),
+        "captured_at": str(captured_at),
+        "accuracy_meters": accuracy_meters,
+        "image_path": str(image_path),
+        "notes": str(notes).strip(),
+        "created_at_epoch": int(time.time() * 1000),
+        "road_name": road_match["road_name"],
+        "road_type": road_match["road_type"],
+        "road_surface": road_match["road_surface"],
+        "road_lanes": road_match["road_lanes"],
+        "road_osm_id": str(road_match["road_osm_id"]),
+        "road_distance_meters": float(road_match["road_distance_meters"]),
+        "near_intersection": bool(road_match["near_intersection"]),
+        "status": "reported",
+        "device_install_id": str(device_install_id),
+        "sync_state": "pending",
+        "server_record_id": None,
+        "synced_at": None,
+        "last_sync_error": None,
+    }
+
+    reports = [item for item in reports if item.get("id") != report["id"]]
+    reports.append(report)
+    analyzed = analyze_reports(reports)
+    _write_reports(path, analyzed)
+    for item in analyzed:
+        if item.get("id") == report["id"]:
+            return json.dumps(item, ensure_ascii=True)
+    return json.dumps(report, ensure_ascii=True)
+
+
+def update_sync_state(path, report_id, sync_state, server_record_id, synced_at, last_sync_error):
+    reports = _read_reports(path)
+    updated = False
+    for report in reports:
+        if report.get("id") == str(report_id):
+            report["sync_state"] = str(sync_state or "pending")
+            report["server_record_id"] = str(server_record_id).strip() or None
+            report["synced_at"] = str(synced_at).strip() or None
+            report["last_sync_error"] = str(last_sync_error).strip() or None
+            updated = True
+            break
+
+    if not updated:
+        raise ValueError("Pothole report could not be found for sync update.")
+
+    analyzed = analyze_reports(reports)
+    _write_reports(path, analyzed)
+    return json.dumps({"updated": str(report_id)}, ensure_ascii=True)
+
+
+def delete_report(path, report_id):
+    reports = [item for item in _read_reports(path) if item.get("id") != str(report_id)]
+    analyzed = analyze_reports(reports)
+    _write_reports(path, analyzed)
+    return json.dumps({"deleted": str(report_id)}, ensure_ascii=True)
+
+
+def export_reports(path, export_dir):
+    payload = _analysis_payload(path)
+    export_result = export_report_set(payload["reports"], export_dir)
+    return json.dumps(export_result, ensure_ascii=True)
+
+
+============================================================
+ORIGINAL FILE: android-studio-app/app/src/main/python/road_network.py
+============================================================
+
+import codecs
+import os
+from collections import defaultdict
+
+import shapefile
+
+from spatial_utils import bbox_distance_m, polyline_distance_m
+
+ROAD_BASENAME = "hotosm_nam_roads_lines_shp"
+MAJOR_ROADS = {"motorway", "trunk", "primary", "secondary"}
+LINK_SUFFIX = "_link"
+_ROAD_CACHE = {}
+
+
+def get_road_network(road_dir):
+    cache_key = os.path.abspath(road_dir)
+    network = _ROAD_CACHE.get(cache_key)
+    if network is None:
+        network = RoadNetwork(cache_key)
+        _ROAD_CACHE[cache_key] = network
+    return network
+
+
+class RoadNetwork:
+    def __init__(self, road_dir):
+        self.road_dir = road_dir
+        shp_path = os.path.join(road_dir, f"{ROAD_BASENAME}.shp")
+        encoding = _read_encoding(os.path.join(road_dir, f"{ROAD_BASENAME}.cpg"))
+        self.reader = shapefile.Reader(shp_path, encoding=encoding)
+        self.field_index = {field[0]: index for index, field in enumerate(self.reader.fields[1:])}
+        self.cell_size = 0.2
+        self.metadata = [None] * self.reader.numRecords
+        self.grid = defaultdict(list)
+        self._build_index()
+
+    def _build_index(self):
+        for record_index in range(self.reader.numRecords):
+            shape = self.reader.shape(record_index)
+            if not shape.points:
+                continue
+            record = self.reader.record(record_index)
+            bbox = shape.bbox if getattr(shape, "bbox", None) else _bbox_from_points(shape.points)
+            highway = _clean(record[self.field_index.get("highway")]) or "unknown"
+            name = _clean(record[self.field_index.get("name")]) or _clean(record[self.field_index.get("name_en")])
+            osm_id = _clean(record[self.field_index.get("osm_id")])
+            metadata = {
+                "road_index": record_index,
+                "bbox": bbox,
+                "road_type": highway.lower(),
+                "road_name": name or f"Unnamed {highway} road",
+                "road_surface": _clean(record[self.field_index.get("surface")]) or "unknown",
+                "road_lanes": _clean(record[self.field_index.get("lanes")]) or "unknown",
+                "road_osm_id": osm_id or str(record_index),
+            }
+            self.metadata[record_index] = metadata
+            for cell_key in _bbox_cells(bbox, self.cell_size):
+                self.grid[cell_key].append(record_index)
+
+    def match(self, latitude, longitude):
+        point_lat = float(latitude)
+        point_lon = float(longitude)
+        best = None
+        second_best = None
+        base_cell = _cell_key(point_lat, point_lon, self.cell_size)
+        candidate_ids = set()
+
+        for radius in range(0, 7):
+            candidate_ids.update(_ring_candidates(base_cell, radius, self.grid))
+            if candidate_ids:
+                best, second_best = self._evaluate_candidates(point_lat, point_lon, candidate_ids)
+                if best and best["road_distance_meters"] <= 20:
+                    break
+
+        if best is None:
+            populated_ids = [index for index, meta in enumerate(self.metadata) if meta is not None]
+            best, second_best = self._evaluate_candidates(point_lat, point_lon, populated_ids, top_bbox=120)
+
+        if best is None:
+            return {
+                "road_name": "Unmatched road",
+                "road_type": "unknown",
+                "road_surface": "unknown",
+                "road_lanes": "unknown",
+                "road_osm_id": "",
+                "road_distance_meters": 9999.0,
+                "near_intersection": False,
+            }
+
+        best["near_intersection"] = bool(
+            second_best
+            and second_best["road_distance_meters"] <= 25
+            and second_best["road_osm_id"] != best["road_osm_id"]
+        )
+        return best
+
+    def _evaluate_candidates(self, latitude, longitude, candidate_ids, top_bbox=80):
+        best = None
+        second_best = None
+        bbox_ranked = []
+        for candidate_id in candidate_ids:
+            metadata = self.metadata[candidate_id]
+            if metadata is None:
+                continue
+            bbox_ranked.append((bbox_distance_m(latitude, longitude, metadata["bbox"]), candidate_id))
+        bbox_ranked.sort(key=lambda item: item[0])
+
+        for _, candidate_id in bbox_ranked[:top_bbox]:
+            metadata = self.metadata[candidate_id]
+            shape = self.reader.shape(candidate_id)
+            distance = polyline_distance_m(latitude, longitude, shape.points)
+            candidate = {
+                **metadata,
+                "road_distance_meters": round(distance, 1),
+            }
+            if best is None or candidate["road_distance_meters"] < best["road_distance_meters"]:
+                second_best = best
+                best = candidate
+            elif second_best is None or candidate["road_distance_meters"] < second_best["road_distance_meters"]:
+                second_best = candidate
+        return best, second_best
+
+
+def normalized_road_type(road_type):
+    value = (road_type or "unknown").lower().strip()
+    if value.endswith(LINK_SUFFIX):
+        return value[: -len(LINK_SUFFIX)]
+    return value
+
+
+def road_weight(road_type):
+    normalized = normalized_road_type(road_type)
+    weights = {
+        "motorway": 50,
+        "trunk": 46,
+        "primary": 40,
+        "secondary": 33,
+        "tertiary": 25,
+        "unclassified": 19,
+        "residential": 14,
+        "service": 10,
+        "track": 8,
+        "footway": 5,
+        "path": 4,
+    }
+    return weights.get(normalized, 12)
+
+
+def is_major_road(road_type):
+    return normalized_road_type(road_type) in MAJOR_ROADS
+
+
+def _read_encoding(cpg_path):
+    if not os.path.exists(cpg_path):
+        return "utf-8"
+
+    with open(cpg_path, "r", encoding="utf-8", errors="ignore") as handle:
+        raw_value = handle.read().strip()
+
+    if not raw_value:
+        return "utf-8"
+
+    primary_token = raw_value.split(",", 1)[0].split(";", 1)[0].strip()
+    normalized = primary_token.replace("_", "-") or "utf-8"
+
+    common_aliases = {
+        "UTF8": "utf-8",
+        "UTF-8": "utf-8",
+        "ANSI 1252": "cp1252",
+        "WINDOWS-1252": "cp1252",
+        "1252": "cp1252",
+    }
+    candidate = common_aliases.get(normalized.upper(), normalized)
+
+    try:
+        codecs.lookup(candidate)
+        return candidate
+    except LookupError:
+        return "utf-8"
+
+
+def _clean(value):
+    if value is None:
+        return ""
+    return str(value).strip()
+
+
+def _bbox_from_points(points):
+    xs = [point[0] for point in points]
+    ys = [point[1] for point in points]
+    return [min(xs), min(ys), max(xs), max(ys)]
+
+
+def _cell_key(latitude, longitude, cell_size):
+    return int(latitude // cell_size), int(longitude // cell_size)
+
+
+def _bbox_cells(bbox, cell_size):
+    min_lon, min_lat, max_lon, max_lat = bbox
+    min_row, min_col = _cell_key(min_lat, min_lon, cell_size)
+    max_row, max_col = _cell_key(max_lat, max_lon, cell_size)
+    for row in range(min_row, max_row + 1):
+        for col in range(min_col, max_col + 1):
+            yield row, col
+
+
+def _ring_candidates(base_cell, radius, grid):
+    row, col = base_cell
+    if radius == 0:
+        return grid.get((row, col), [])
+    candidate_ids = []
+    for current_row in range(row - radius, row + radius + 1):
+        for current_col in range(col - radius, col + radius + 1):
+            if current_row in (row - radius, row + radius) or current_col in (col - radius, col + radius):
+                candidate_ids.extend(grid.get((current_row, current_col), []))
+    return candidate_ids
+
+
+============================================================
+ORIGINAL FILE: android-studio-app/app/src/main/python/spatial_utils.py
+============================================================
+
+import math
+
+EARTH_RADIUS_M = 6371000.0
+
+
+def haversine_m(lat1, lon1, lat2, lon2):
+    lat1_rad = math.radians(lat1)
+    lat2_rad = math.radians(lat2)
+    dlat = lat2_rad - lat1_rad
+    dlon = math.radians(lon2 - lon1)
+    a = math.sin(dlat / 2) ** 2 + math.cos(lat1_rad) * math.cos(lat2_rad) * math.sin(dlon / 2) ** 2
+    return 2 * EARTH_RADIUS_M * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+
+def bbox_distance_m(lat, lon, bbox):
+    min_lon, min_lat, max_lon, max_lat = bbox
+    clamped_lon = min(max(lon, min_lon), max_lon)
+    clamped_lat = min(max(lat, min_lat), max_lat)
+    return haversine_m(lat, lon, clamped_lat, clamped_lon)
+
+
+def point_to_segment_distance_m(lat, lon, start, end):
+    lon0 = lon
+    lat0 = lat
+    mean_lat = math.radians((lat0 + start[1] + end[1]) / 3.0)
+    scale_x = math.cos(mean_lat) * 111320.0
+    scale_y = 110540.0
+
+    px = 0.0
+    py = 0.0
+    ax = (start[0] - lon0) * scale_x
+    ay = (start[1] - lat0) * scale_y
+    bx = (end[0] - lon0) * scale_x
+    by = (end[1] - lat0) * scale_y
+
+    abx = bx - ax
+    aby = by - ay
+    ab_len_sq = abx * abx + aby * aby
+    if ab_len_sq == 0:
+        return math.hypot(ax - px, ay - py)
+
+    t = ((px - ax) * abx + (py - ay) * aby) / ab_len_sq
+    t = max(0.0, min(1.0, t))
+    closest_x = ax + t * abx
+    closest_y = ay + t * aby
+    return math.hypot(closest_x - px, closest_y - py)
+
+
+def polyline_distance_m(lat, lon, points):
+    if not points:
+        return float("inf")
+    if len(points) == 1:
+        point_lon, point_lat = points[0]
+        return haversine_m(lat, lon, point_lat, point_lon)
+    best = float("inf")
+    for start, end in zip(points, points[1:]):
+        distance = point_to_segment_distance_m(lat, lon, start, end)
+        if distance < best:
+            best = distance
+    return best
+
+
+def format_coordinate(value):
+    return f"{float(value):.6f}"

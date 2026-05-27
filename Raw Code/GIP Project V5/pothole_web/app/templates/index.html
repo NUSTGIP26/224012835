@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ app_title }}</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Fraunces:wght@500;700&family=Source+Sans+3:wght@400;600;700&display=swap" rel="stylesheet">
+    <link
+        rel="stylesheet"
+        href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+        crossorigin=""
+    >
+    <link rel="stylesheet" href="/static/site.css">
+</head>
+<body>
+    <div class="page-shell">
+        <header class="hero">
+            <div class="hero-copy">
+                <p class="eyebrow">Shared Public Dashboard</p>
+                <h1>{{ app_title }}</h1>
+                <p class="hero-text">
+                    This website collects pothole uploads from every synced phone, reruns the shared Python GIS analysis,
+                    and shows the combined hotspot, priority, and road-type picture for the whole dataset.
+                </p>
+            </div>
+            <div class="hero-panel">
+                <div class="stat-grid" id="summaryCards">
+                    <div class="stat-card">
+                        <span>Total reports</span>
+                        <strong id="statTotal">0</strong>
+                    </div>
+                    <div class="stat-card">
+                        <span>Critical</span>
+                        <strong id="statCritical">0</strong>
+                    </div>
+                    <div class="stat-card">
+                        <span>Urgent</span>
+                        <strong id="statUrgent">0</strong>
+                    </div>
+                    <div class="stat-card">
+                        <span>Hotspots</span>
+                        <strong id="statHotspots">0</strong>
+                    </div>
+                </div>
+            </div>
+        </header>
+
+        <section class="toolbar">
+            <div class="toolbar-group">
+                <label for="priorityFilter">Priority</label>
+                <select id="priorityFilter">
+                    <option value="all">All priorities</option>
+                </select>
+            </div>
+            <div class="toolbar-group">
+                <label for="roadTypeFilter">Road type</label>
+                <select id="roadTypeFilter">
+                    <option value="all">All road types</option>
+                </select>
+            </div>
+            <div class="toolbar-group toolbar-search">
+                <label for="searchInput">Search road or notes</label>
+                <input id="searchInput" type="text" placeholder="Search road name, road type, or notes">
+            </div>
+            <button id="refreshButton" class="refresh-button" type="button">Refresh data</button>
+        </section>
+
+        <section class="main-grid">
+            <article class="map-card">
+                <div class="card-heading">
+                    <div>
+                        <p class="eyebrow">Interactive Map</p>
+                        <h2>Combined pothole map</h2>
+                    </div>
+                    <div class="status-stack">
+                        <p id="datasetStatus" class="muted">Loading shared pothole dataset...</p>
+                        <p id="actionStatus" class="muted action-status"></p>
+                    </div>
+                </div>
+                <div id="map"></div>
+            </article>
+
+            <aside class="sidebar">
+                <article class="info-card">
+                    <div class="card-heading">
+                        <div>
+                            <p class="eyebrow">Analysis Summary</p>
+                            <h2>Top-risk roads</h2>
+                        </div>
+                    </div>
+                    <div id="topRoads" class="road-list empty-state">No shared analysis yet.</div>
+                </article>
+
+                <article class="info-card">
+                    <div class="card-heading">
+                        <div>
+                            <p class="eyebrow">Latest Reports</p>
+                            <h2>Ranked potholes</h2>
+                        </div>
+                    </div>
+                    <div id="reportList" class="report-list empty-state">No synced potholes yet.</div>
+                </article>
+            </aside>
+        </section>
+    </div>
+
+    <script
+        src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+        integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+        crossorigin=""
+    ></script>
+    <script src="/static/site.js"></script>
+</body>
+</html>

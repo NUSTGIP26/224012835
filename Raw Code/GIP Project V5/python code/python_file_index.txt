@@ -1,0 +1,23 @@
+Original Python source files copied into this folder
+==================================================
+
+Android mobile Python files:
+
+1. android-studio-app\app\src\main\python\analysis_engine.py
+2. android-studio-app\app\src\main\python\exports.py
+3. android-studio-app\app\src\main\python\pothole_core.py
+4. android-studio-app\app\src\main\python\road_network.py
+5. android-studio-app\app\src\main\python\spatial_utils.py
+
+Website/backend Python files:
+
+6. pothole_web\app\config.py
+7. pothole_web\app\main.py
+8. pothole_web\app\schemas.py
+9. pothole_web\app\storage.py
+10. pothole_web\app\__init__.py
+11. pothole_web\app\analysis\__init__.py
+12. pothole_web\app\analysis\analysis_engine.py
+13. pothole_web\app\analysis\exports.py
+14. pothole_web\app\analysis\road_network.py
+15. pothole_web\app\analysis\spatial_utils.py

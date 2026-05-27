@@ -1,0 +1,88 @@
+<resources>
+    <string name="app_name">Pothole Mapper GIS Sync</string>
+    <string name="map_section_title">Map and saved pothole markers</string>
+    <string name="dashboard_section_title">Python GIS analysis dashboard</string>
+    <string name="dashboard_road_breakdown_title">Potholes by road type</string>
+    <string name="dashboard_top_roads_title">Top-risk roads</string>
+    <string name="sync_section_title">Website sync</string>
+    <string name="sync_section_description">Enter either a local server URL like http://192.168.1.20:8000/ or a hosted website URL, save it once, then sync potholes whenever the phone has network access.</string>
+    <string name="capture_section_title">Capture a pothole</string>
+    <string name="list_section_title">Ranked pothole queue</string>
+    <string name="capture_action">Capture photo</string>
+    <string name="refresh_location_action">Refresh GPS</string>
+    <string name="export_action">Export CSV / JSON / GeoJSON</string>
+    <string name="save_server_url_action">Save URL</string>
+    <string name="sync_pending_action">Sync pending reports</string>
+    <string name="server_url_hint">Website base URL, for example http://192.168.1.20:8000/</string>
+    <string name="notes_hint">Optional notes about the pothole or site</string>
+    <string name="location_waiting">Waiting for a GPS fix.</string>
+    <string name="location_permission_needed">Location permission is needed to tag potholes.</string>
+    <string name="location_refreshing">Refreshing GPS position...</string>
+    <string name="location_unavailable">Current location unavailable.</string>
+    <string name="permission_denied_message">Camera and location permissions are required to record a pothole.</string>
+    <string name="capture_cancelled">Photo capture was cancelled.</string>
+    <string name="status_default">Capture a pothole to begin.</string>
+    <string name="details_title">Pothole analysis details</string>
+    <string name="close_action">Close</string>
+    <string name="delete_action">Delete</string>
+    <string name="cancel_action">Cancel</string>
+    <string name="delete_title">Delete pothole</string>
+    <string name="delete_message">Delete pothole %1$s and remove its saved photo?</string>
+    <string name="no_notes">No notes</string>
+    <string name="no_tags">No smart tags</string>
+    <string name="no_reasons">No rule explanations available.</string>
+    <string name="no_sync_error">No sync error recorded.</string>
+    <string name="not_available_label">Not available</string>
+    <string name="not_synced_yet_label">Not synced yet</string>
+    <string name="report_count_empty">No saved potholes yet.</string>
+    <string name="dashboard_summary_placeholder">No reports analyzed yet.</string>
+    <string name="dashboard_road_breakdown_empty">Road type breakdown will appear after the first report is analyzed.</string>
+    <string name="dashboard_top_roads_empty">Top-risk roads will appear after the first report is analyzed.</string>
+    <string name="sync_server_not_configured">Not configured yet</string>
+    <string name="sync_status_placeholder">Website: Not configured yet
+Pending sync: 0
+Synced locally: 0
+Failed sync attempts: 0</string>
+    <string name="current_location_format">Lat %.6f, Lon %.6f, accuracy %.0f m</string>
+    <string name="coordinates_pair">%1$s, %2$s</string>
+    <string name="accuracy_format">Accuracy: %.1f m</string>
+    <string name="dashboard_summary_format">Total: %1$d
+Critical: %2$d
+Urgent: %3$d
+Possible duplicates: %4$d
+Hotspot reports: %5$d
+New in last 7 days: %6$d</string>
+    <string name="sync_status_format">Website: %1$s
+Pending sync: %2$d
+Synced locally: %3$d
+Failed sync attempts: %4$d</string>
+    <string name="preview_road_format">Road: %1$s
+Type: %2$s
+Distance to matched road: %3$.1f m</string>
+    <string name="preview_severity_format">Severity: %1$s (%2$d)</string>
+    <string name="preview_priority_format">Priority: %1$s
+Age: %2$d days unresolved</string>
+    <string name="preview_duplicates_format">Duplicate count: %1$d
+Possible duplicate: %2$b</string>
+    <string name="preview_hotspot_format">Hotspot size: %1$d
+Near intersection: %2$b</string>
+    <string name="preview_quality_format">Data quality: %1$s
+Confidence: %2$d/100</string>
+    <string name="preview_sync_format">Sync state: %1$s
+Website record ID: %2$s
+Last synced: %3$s
+Last sync message: %4$s</string>
+    <string name="export_complete_title">Export complete</string>
+    <string name="export_complete_message">Exported %1$d records.
+
+CSV: %2$s
+
+JSON: %3$s
+
+GeoJSON: %4$s</string>
+
+    <plurals name="report_count">
+        <item quantity="one">%d pothole stored locally</item>
+        <item quantity="other">%d potholes stored locally</item>
+    </plurals>
+</resources>

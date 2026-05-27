@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <cache-path
+        name="pending_captures"
+        path="pending_captures/" />
+    <files-path
+        name="saved_images"
+        path="pothole_images/" />
+</paths>
